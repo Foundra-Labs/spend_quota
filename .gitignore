@@ -1,0 +1,7 @@
+/.lake/
+/node_modules/
+/build/
+/.data/
+/.env*
+*.pem
+*-keypair.json

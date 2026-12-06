@@ -1,0 +1,11 @@
+name = "foundra-spend-quota"
+version = "0.1.0"
+defaultTargets = ["FoundraSpendQuota"]
+
+[[require]]
+name = "lean-svm"
+git = "https://github.com/aeyakovenko/lean-svm.git"
+rev = "b76768fa32c62ffe2e8287149e5814f7fe3cf041"
+
+[[lean_lib]]
+name = "FoundraSpendQuota"

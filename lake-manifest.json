@@ -1,0 +1,16 @@
+{"version": "1.3.0",
+ "packagesDir": ".lake/packages",
+ "packages":
+ [{"url": "https://github.com/aeyakovenko/lean-svm.git",
+   "type": "git",
+   "subDir": null,
+   "scope": "",
+   "rev": "b76768fa32c62ffe2e8287149e5814f7fe3cf041",
+   "name": "«lean-svm»",
+   "manifestFile": "lake-manifest.json",
+   "inputRev": "b76768fa32c62ffe2e8287149e5814f7fe3cf041",
+   "inherited": false,
+   "configFile": "lakefile.toml"}],
+ "name": "«foundra-spend-quota»",
+ "lakeDir": ".lake",
+ "fixedToolchain": false}

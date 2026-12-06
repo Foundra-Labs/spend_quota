@@ -1,0 +1,18 @@
+{
+  "name": "foundra-spend-quota",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "lake build && lake exe lean-svm build FoundraSpendQuota Foundra.SpendQuota.entrypoint -o build/spend-quota.so --certify",
+    "test": "node spend-smoke.mjs"
+  },
+  "devDependencies": {
+    "@solana-program/system": "0.14.0",
+    "@solana/kit": "8.0.0",
+    "litesvm": "1.6.3"
+  },
+  "license": "MIT"
+}
