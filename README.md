@@ -25,6 +25,6 @@ Pass a writable, 72-byte quota account owned by the program, followed by a disti
 
 The quota account stores a version at offset 0, authority at offset 8, budget at offset 40, cap at offset 48, reserved amount at offset 56, and next sequence at offset 64. The sequence starts at 1. [The client](spend-client.mjs) prepares those instructions and decodes account state.
 
-[The Lean source](FoundraSpendQuota.lean) proves that a stale sequence leaves state unchanged and that every successful reservation consumes the expected sequence, advances it, adds the exact amount without overflow, and stays within both caps. A writable quota account serializes concurrent reservations to the same budget. Independent teams can use separate quotas.
+[The Lean proofs](FoundraSpendQuota.lean) show that `reserveQuota`, on a valid account buffer, adds the requested amount exactly, stays within budget, advances the sequence by one without overflow, and preserves the budget and cap. Rejected reservations leave state unchanged. A stale sequence is rejected, and a successfully initialized quota cannot be reinitialized. A writable quota account serializes competing reservations against the same budget.
 
 The program is currently validated in a local Solana VM. An application integrating it with x402 would need to map purchase IDs to quota sequences and require a finalized reservation before paying. The signing authority and the payer integration still govern what is actually paid.
