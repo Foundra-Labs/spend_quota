@@ -30,3 +30,9 @@ The quota account stores a version at offset 0, authority at offset 8, budget at
 For any finite sequence of `reserveQuota` calls on the same account, `reserveQuotaTraceAccounting` proves that the reserved total grows by the sum of accepted amounts and the sequence advances by the number accepted. If the starting total is within budget, every prefix stays within the original budget and both limits are preserved. `reserveQuotaCannotReplayAfterTrace` proves that an accepted sequence remains stale after any number of intervening reservation attempts.
 
 The program is currently validated in a local Solana VM. An application integrating it with x402 would need to map purchase IDs to quota sequences and require a finalized reservation before paying. The signing authority and the payer integration still govern what is actually paid.
+
+## Contribute
+
+Open an issue to share a reproducibility result or propose a focused change in a pull request from your fork. Include the release tag or commit, the command you ran, and the expected and observed results. Run the [build and test commands](#build-and-try-it) for the affected release. Use LiteSVM test accounts and synthetic reservations in examples. Maintainers review pull requests and handle releases.
+
+Send vulnerability reports through the [security policy](SECURITY.md).
