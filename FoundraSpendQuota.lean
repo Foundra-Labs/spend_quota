@@ -301,6 +301,86 @@ theorem reserveQuotaCannotReplay (quota authority : AccountView) (sequence amoun
   rw [← requested, ← sameSequence] at advances
   exact UInt64.lt_irrefl _ advances
 
+/-- Model successive `reserveQuota` calls on one account, collecting accepted amounts in order. -/
+def runReservationTrace (quota authority : AccountView) (state : SvmState) :
+    List (UInt64 × UInt64) → SvmState × List UInt64
+  | [] => (state, [])
+  | (sequence, amount) :: remaining =>
+    let (code, after) := SolanaM.runEntry (reserveQuota quota authority sequence amount) state
+    let (result, accepted) := runReservationTrace quota authority after remaining
+    (result, if code = 0 then amount :: accepted else accepted)
+
+/-- Across any finite trace, only accepted requests count toward the original budget and
+    advance the sequence. Rejected requests preserve the state. -/
+theorem reserveQuotaTraceAccounting (quota authority : AccountView) (state : SvmState)
+    (attempts : List (UInt64 × UInt64))
+    (fits : (AccountView.dataPtr quota).toNat + 72 ≤ 2 ^ 64)
+    (withinBudget : state.readU64 (AccountView.dataPtr quota + reservedOffset) ≤
+      state.readU64 (AccountView.dataPtr quota + budgetOffset)) :
+    let base := AccountView.dataPtr quota
+    let result := (runReservationTrace quota authority state attempts).1
+    let accepted := (runReservationTrace quota authority state attempts).2
+    (result.readU64 (base + reservedOffset)).toNat =
+      (state.readU64 (base + reservedOffset)).toNat + (accepted.map UInt64.toNat).sum ∧
+    result.readU64 (base + reservedOffset) ≤ state.readU64 (base + budgetOffset) ∧
+    (result.readU64 (base + sequenceOffset)).toNat =
+      (state.readU64 (base + sequenceOffset)).toNat + accepted.length ∧
+    result.readU64 (base + budgetOffset) = state.readU64 (base + budgetOffset) ∧
+    result.readU64 (base + perRequestOffset) = state.readU64 (base + perRequestOffset) := by
+  induction attempts generalizing state with
+  | nil => simp [runReservationTrace, withinBudget]
+  | cons request remaining ih =>
+    obtain ⟨sequence, amount⟩ := request
+    cases step : SolanaM.runEntry (reserveQuota quota authority sequence amount) state with
+    | mk code after =>
+      by_cases success : code = 0
+      · subst code
+        obtain ⟨_, nextBound, nextTotal, _, _, _, nextSequence, advances, sameBudget, sameCap, _⟩ :=
+          reserveQuotaMonotone quota authority sequence amount state after fits step
+        have afterBound : after.readU64 (AccountView.dataPtr quota + reservedOffset) ≤
+            after.readU64 (AccountView.dataPtr quota + budgetOffset) := by
+          rwa [sameBudget]
+        have sequenceAdvance :
+            (after.readU64 (AccountView.dataPtr quota + sequenceOffset)).toNat =
+              (state.readU64 (AccountView.dataPtr quota + sequenceOffset)).toNat + 1 := by
+          have strict := UInt64.lt_iff_toNat_lt.mp advances
+          have limit := UInt64.toNat_lt (state.readU64 (AccountView.dataPtr quota + sequenceOffset))
+          simp only [nextSequence, UInt64.toNat_add, show (1 : UInt64).toNat = 1 by decide] at strict ⊢
+          omega
+        obtain ⟨total, bound, finalSequence, budget, cap⟩ := ih after afterBound
+        simp only [runReservationTrace, step, ↓reduceIte, List.map_cons, List.sum_cons, List.length_cons]
+        refine ⟨?_, ?_, ?_, budget.trans sameBudget, cap.trans sameCap⟩
+        · rw [total, nextTotal]
+          omega
+        · rwa [← sameBudget]
+        · rw [finalSequence, sequenceAdvance]
+          omega
+      · have rejected : (SolanaM.runEntry (reserveQuota quota authority sequence amount) state).1 ≠ 0 := by
+          rwa [step]
+        have unchanged : after = state := by
+          simpa only [step] using reserveQuotaFailureUnchanged quota authority sequence amount state rejected
+        simpa only [runReservationTrace, step, success, ↓reduceIte, unchanged] using ih state withinBudget
+
+/-- An accepted sequence stays stale after any number of intervening reservation attempts. -/
+theorem reserveQuotaCannotReplayAfterTrace (quota authority : AccountView) (sequence amount : UInt64)
+    (state after : SvmState) (attempts : List (UInt64 × UInt64))
+    (fits : (AccountView.dataPtr quota).toNat + 72 ≤ 2 ^ 64)
+    (accepted : SolanaM.runEntry (reserveQuota quota authority sequence amount) state = (0, after)) :
+    let result := (runReservationTrace quota authority after attempts).1
+    let (code, replayed) := SolanaM.runEntry (reserveQuota quota authority sequence amount) result
+    code ≠ 0 ∧ replayed = result := by
+  obtain ⟨_, bound, _, _, _, requested, _, advances, budget, _, _⟩ :=
+    reserveQuotaMonotone quota authority sequence amount state after fits accepted
+  have afterBound : after.readU64 (AccountView.dataPtr quota + reservedOffset) ≤
+      after.readU64 (AccountView.dataPtr quota + budgetOffset) := by
+    rwa [budget]
+  obtain ⟨_, _, sequenceTotal, _, _⟩ := reserveQuotaTraceAccounting quota authority after attempts fits afterBound
+  apply reserveQuotaStaleUnchanged
+  intro replay
+  have increase := UInt64.lt_iff_toNat_lt.mp advances
+  have repeated := congrArg UInt64.toNat (requested.symm.trans replay)
+  omega
+
 /-- A signed attempt to initialize a nonzero version leaves all bytes unchanged. -/
 theorem initializeQuotaOnce (quota authority : AccountView) (budget perRequest : UInt64)
     (state : SvmState) (signed : state.readU8 (quota + ABI.accIsSignerOffset) ≠ 0)
