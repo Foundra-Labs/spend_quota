@@ -35,6 +35,8 @@ async function accept(...instructions) {
   return result;
 }
 
+let rejectedInstructions = 0;
+
 async function reject(instruction, pattern) {
   const { address } = instruction.accounts[0];
   const before = Buffer.from(svm.getAccount(address).data);
@@ -42,6 +44,7 @@ async function reject(instruction, pattern) {
   assert.ok(result instanceof FailedTransactionMetadata, 'Expected the quota program to reject the instruction.');
   assert.match(result.meta().logs().join('\n'), pattern);
   assert.deepEqual(Buffer.from(svm.getAccount(address).data), before);
+  rejectedInstructions += 1;
 }
 
 const size = BigInt(SPEND_QUOTA_ACCOUNT_SIZE);
@@ -97,5 +100,5 @@ assert.equal(decodeQuotaAccount(svm.getAccount(boundaryQuota.address).data).rese
 console.log(JSON.stringify({
   localVm: 'LiteSVM', binaryBytes: programBytes.length,
   reservationComputeUnits: Number(first.computeUnitsConsumed()),
-  sequenceChecked: true, rejectedInstructions: 13,
+  sequenceChecked: true, rejectedInstructions,
 }, null, 2));
