@@ -6,7 +6,8 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "lake build && lake exe lean-svm build FoundraSpendQuota Foundra.SpendQuota.entrypoint -o build/spend-quota.so --certify",
+    "build": "lake build && npm run build:certify",
+    "build:certify": "lake exe lean-svm build FoundraSpendQuota Foundra.SpendQuota.entrypoint -o build/spend-quota.so --certify",
     "test": "node spend-smoke.mjs"
   },
   "devDependencies": {

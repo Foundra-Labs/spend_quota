@@ -16,6 +16,15 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Check out the pinned Lean CI log tool
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: Foundra-Labs/lean-directory
+          ref: d1b6b96622298557f6ee106222729da8e6aa2711
+          path: .ci/lean-directory
+          sparse-checkout: scripts/lean-ci.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
@@ -27,5 +36,26 @@ jobs:
           lint: false
           use-mathlib-cache: false
       - run: npm ci --ignore-scripts
-      - run: npm run build
+      - name: Build Lean and capture the original logs
+        id: lean_build
+        run: node .ci/lean-directory/scripts/lean-ci.mjs capture build --out "$RUNNER_TEMP/spend-quota-build"
+      - run: npm run build:certify
       - run: npm test
+      - name: Verify the captured Lean logs
+        id: verify_lean_logs
+        if: ${{ !cancelled() && (steps.lean_build.outcome == 'success' || steps.lean_build.outcome == 'failure') }}
+        run: node .ci/lean-directory/scripts/lean-ci.mjs verify "$RUNNER_TEMP/spend-quota-build"
+      - name: Stage the certified program and checksum
+        run: |
+          evidence="$RUNNER_TEMP/spend-quota-build"
+          cp build/spend-quota.so "$evidence/"
+          cd "$evidence"
+          sha256sum spend-quota.so > SHA256SUMS
+          sha256sum --check SHA256SUMS
+      - name: Upload build evidence
+        if: ${{ !cancelled() && steps.verify_lean_logs.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: spend-quota-build-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/spend-quota-build
+          if-no-files-found: error
