@@ -35,6 +35,8 @@ async function accept(...instructions) {
   return result;
 }
 
+let rejectedInstructions = 0;
+
 async function reject(instruction, pattern) {
   const { address } = instruction.accounts[0];
   const before = Buffer.from(svm.getAccount(address).data);
@@ -42,6 +44,7 @@ async function reject(instruction, pattern) {
   assert.ok(result instanceof FailedTransactionMetadata, 'Expected the quota program to reject the instruction.');
   assert.match(result.meta().logs().join('\n'), pattern);
   assert.deepEqual(Buffer.from(svm.getAccount(address).data), before);
+  rejectedInstructions += 1;
 }
 
 const size = BigInt(SPEND_QUOTA_ACCOUNT_SIZE);
@@ -58,7 +61,17 @@ await accept(create(quota));
 await reject(initialize(quota, 100n, 0n), /invalid program argument/i);
 await reject(initialize(quota, 100n, 101n), /invalid program argument/i);
 await reject(reserve(1n, 30n), /requires an initialized account/i);
-await accept(initialize(quota, 100n, 40n));
+const validInitialize = initialize(quota, 100n, 40n);
+await reject({ ...validInitialize, accounts: [
+  { address: quota.address, role: AccountRole.WRITABLE }, validInitialize.accounts[1],
+] }, /missing required signature/i);
+await reject({ ...validInitialize, accounts: [
+  validInitialize.accounts[0], { address: authority.address, role: AccountRole.READONLY },
+] }, /missing required signature/i);
+await accept(validInitialize);
+assert.deepEqual(decodeQuotaAccount(svm.getAccount(quota.address).data), {
+  authority: authority.address, budget: 100n, perRequest: 40n, reserved: 0n, nextSequence: 1n,
+});
 await reject(initialize(quota, 100n, 39n), /requires an uninitialized account/i);
 
 const first = await accept(reserve(1n, 40n));
@@ -87,5 +100,5 @@ assert.equal(decodeQuotaAccount(svm.getAccount(boundaryQuota.address).data).rese
 console.log(JSON.stringify({
   localVm: 'LiteSVM', binaryBytes: programBytes.length,
   reservationComputeUnits: Number(first.computeUnitsConsumed()),
-  sequenceChecked: true, rejectedInstructions: 11,
+  sequenceChecked: true, rejectedInstructions,
 }, null, 2));
