@@ -399,6 +399,124 @@ theorem initializeQuotaInstallsVersion (quota authority : AccountView) (budget p
   repeat rcases accepted with ⟨_, _, _, accepted⟩
   simp [AccountView.dataPtr]
 
+private theorem initializeQuotaStep (quota authority : AccountView) (budget perRequest : UInt64)
+    (state : SvmState) :
+    let base := AccountView.dataPtr quota
+    initializeQuota quota authority budget perRequest state =
+      if state.readU8 (quota + ABI.accIsSignerOffset) = 0 then .err Err.missingRequiredSignature state
+      else if state.readU64 base ≠ 0 then .err Err.accountAlreadyInitialized state
+      else if perRequest != 0 && perRequest <= budget then
+        match pubkeyCopy (base + authorityOffset) (AccountView.keyPtr authority) state with
+        | .ok _ copied =>
+          let limits := (copied.writeU64 (base + budgetOffset) budget).writeU64 (base + perRequestOffset) perRequest
+          let counters := (limits.writeU64 (base + reservedOffset) 0).writeU64 (base + sequenceOffset) 1
+          .ok () (counters.writeU64 (base + 0) 1)
+        | .err code next => .err code next
+      else .err Err.invalidArgument state := by
+  simp only [initializeQuota, AccountView.requireSigner, AccountView.isSigner, AccountView.readDataU64,
+    AccountView.writeDataU64, AccountView.dataPtr, rawLoadU8, rawLoadU64, rawStoreU64, Bind.bind, Pure.pure,
+    SolanaM.bind, SolanaM.require, SolanaM.pure, UInt64.add_assoc, UInt64.add_zero]
+  by_cases unsigned : state.readU8 (quota + ABI.accIsSignerOffset) = 0
+  · simp [unsigned, SolanaM.fail]
+  by_cases fresh : state.readU64 (quota + ABI.accDataOffset) = 0
+  · by_cases valid : (perRequest != 0 && perRequest <= budget) = true
+    · simp [unsigned, fresh, valid, SolanaM.pure]
+      cases pubkeyCopy (quota + (ABI.accDataOffset + authorityOffset)) (AccountView.keyPtr authority) state <;> rfl
+    · simp [unsigned, fresh, valid, SolanaM.pure, SolanaM.fail]
+  · simp [unsigned, fresh, SolanaM.pure, SolanaM.fail]
+
+/-- Rejected initialization leaves the entire SVM state unchanged. -/
+theorem initializeQuotaFailureUnchanged (quota authority : AccountView) (budget perRequest : UInt64)
+    (state : SvmState) (failed : (SolanaM.runEntry (initializeQuota quota authority budget perRequest) state).1 ≠ 0) :
+    (SolanaM.runEntry (initializeQuota quota authority budget perRequest) state).2 = state := by
+  have step := initializeQuotaStep quota authority budget perRequest state
+  by_cases unsigned : state.readU8 (quota + ABI.accIsSignerOffset) = 0
+  · simp [SolanaM.runEntry, step, unsigned]
+  by_cases fresh : state.readU64 (AccountView.dataPtr quota) = 0
+  · by_cases valid : (perRequest != 0 && perRequest <= budget) = true
+    · simp [SolanaM.runEntry, step, unsigned, fresh, valid, pubkeyCopy, rawLoadU64, rawStoreU64,
+        Bind.bind, SolanaM.bind] at failed
+    · simp [SolanaM.runEntry, step, unsigned, fresh, valid]
+  · simp [SolanaM.runEntry, step, unsigned, fresh]
+
+/-- On a valid quota span disjoint from the authority key, successful initialization installs
+    every quota field, including the authority account's full pre-state key. The entrypoint
+    checks the authority signature separately. -/
+theorem initializeQuotaInstallsFields (quota authority : AccountView) (budget perRequest : UInt64)
+    (state result : SvmState) (quotaFits : (AccountView.dataPtr quota).toNat + 72 ≤ 2 ^ 64)
+    (keyFits : (AccountView.keyPtr authority).toNat + 32 ≤ 2 ^ 64)
+    (keyDisjoint : spansDisjoint (AccountView.dataPtr quota) 72 (AccountView.keyPtr authority) 32)
+    (accepted : initializeQuota quota authority budget perRequest state = .ok () result) :
+    let base := AccountView.dataPtr quota
+    0 < perRequest ∧ perRequest ≤ budget ∧
+      result.readU64 base = 1 ∧
+      readPubkey result (base + authorityOffset) = readPubkey state (AccountView.keyPtr authority) ∧
+      result.readU64 (base + budgetOffset) = budget ∧
+      result.readU64 (base + perRequestOffset) = perRequest ∧
+      result.readU64 (base + reservedOffset) = 0 ∧
+      result.readU64 (base + sequenceOffset) = 1 := by
+  let base := AccountView.dataPtr quota
+  let key := AccountView.keyPtr authority
+  change base.toNat + 72 ≤ 2 ^ 64 at quotaFits
+  have authorityPos : (base + authorityOffset).toNat = base.toNat + 8 :=
+    u64_add_toNat_noWrap (by change base.toNat + 8 < 2 ^ 64; omega)
+  have authorityFits : (base + authorityOffset).toNat + 32 ≤ 2 ^ 64 := by omega
+  have disjoint : spansDisjoint (base + authorityOffset) 32 key 32 := by
+    change base.toNat + 72 ≤ key.toNat ∨ key.toNat + 32 ≤ base.toNat at keyDisjoint
+    change (base + authorityOffset).toNat + 32 ≤ key.toNat ∨ key.toNat + 32 ≤ (base + authorityOffset).toNat
+    omega
+  let copied := writePubkey state (base + authorityOffset) (readPubkey state key)
+  have copyAuthority : pubkeyCopy (AccountView.dataPtr quota + authorityOffset)
+      (AccountView.keyPtr authority) state = .ok () copied :=
+    (pubkeyCopy_ok_iff _ _ _ _ disjoint authorityFits keyFits).mpr rfl
+  have step := initializeQuotaStep quota authority budget perRequest state
+  rw [step] at accepted
+  dsimp only at accepted
+  rw [copyAuthority] at accepted
+  split at accepted
+  · contradiction
+  split at accepted
+  · contradiction
+  split at accepted
+  · rename_i valid
+    cases accepted
+    have validCap : perRequest ≠ 0 ∧ perRequest ≤ budget := by simpa using valid
+    have readField (s : SvmState) (readOff writeOff value : UInt64)
+        (apart : FieldSpan.disjoint ⟨readOff, 8⟩ ⟨writeOff, 8⟩ = true)
+        (readFits : readOff.toNat + 8 ≤ 72) (writeFits : writeOff.toNat + 8 ≤ 72) :
+        (s.writeU64 (base + writeOff) value).readU64 (base + readOff) = s.readU64 (base + readOff) :=
+      readU64_writeU64_field_disj s base readOff writeOff value apart (by omega) (by omega)
+    have readAuthority (s : SvmState) (off value : UInt64)
+        (apart : FieldSpan.disjoint ⟨authorityOffset, 32⟩ ⟨off, 8⟩ = true)
+        (writeFits : off.toNat + 8 ≤ 72) :
+        readPubkey (s.writeU64 (base + off) value) (base + authorityOffset) =
+          readPubkey s (base + authorityOffset) :=
+      readPubkey_writeU64_field_disj s base authorityOffset off value apart
+        (by change base.toNat + 8 + 32 ≤ 2 ^ 64; omega) (by omega)
+    refine ⟨UInt64.pos_iff_ne_zero.mpr validCap.1, validCap.2, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    · simp only [UInt64.add_zero, SvmState.readU64_writeU64_same]
+    · rw [readAuthority _ 0 _ (by decide) (by decide),
+        readAuthority _ sequenceOffset _ (by decide) (by decide),
+        readAuthority _ reservedOffset _ (by decide) (by decide),
+        readAuthority _ perRequestOffset _ (by decide) (by decide),
+        readAuthority _ budgetOffset _ (by decide) (by decide)]
+      exact readPubkey_writePubkey_same _ _ _ authorityFits
+    · rw [readField _ budgetOffset 0 _ (by decide) (by decide) (by decide),
+        readField _ budgetOffset sequenceOffset _ (by decide) (by decide) (by decide),
+        readField _ budgetOffset reservedOffset _ (by decide) (by decide) (by decide),
+        readField _ budgetOffset perRequestOffset _ (by decide) (by decide) (by decide)]
+      apply SvmState.readU64_writeU64_same
+    · rw [readField _ perRequestOffset 0 _ (by decide) (by decide) (by decide),
+        readField _ perRequestOffset sequenceOffset _ (by decide) (by decide) (by decide),
+        readField _ perRequestOffset reservedOffset _ (by decide) (by decide) (by decide)]
+      apply SvmState.readU64_writeU64_same
+    · rw [readField _ reservedOffset 0 _ (by decide) (by decide) (by decide),
+        readField _ reservedOffset sequenceOffset _ (by decide) (by decide) (by decide)]
+      apply SvmState.readU64_writeU64_same
+    · rw [readField _ sequenceOffset 0 _ (by decide) (by decide) (by decide)]
+      apply SvmState.readU64_writeU64_same
+  · contradiction
+
 /-- Both signer paths reject an attempt to initialize an existing quota. -/
 theorem initializeQuotaRejectsInitialized (quota authority : AccountView) (budget perRequest : UInt64)
     (state : SvmState) (initialized : state.readU64 (AccountView.dataPtr quota) ≠ 0) :
