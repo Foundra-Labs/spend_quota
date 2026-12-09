@@ -14,6 +14,18 @@ npm test
 
 The build checks the Lean proofs and compiles `build/spend-quota.so` with [lean-svm](https://github.com/aeyakovenko/lean-svm) in `--certify` mode. The LiteSVM test runs the binary and checks acceptance at the cap plus rejection of replayed and skipped sequences, wrong signers, invalid amounts, overspend, and overflow.
 
+## Verify a CI build
+
+Download `spend-quota-build-<attempt>` from a successful [Verify Spend Quota run](https://github.com/Foundra-Labs/spend_quota/actions/workflows/verify.yml) on `main` and extract it into `spend-quota-build`. Then check the Lean build logs and the certified program bytes.
+
+```sh
+curl -fsSLo lean-ci.mjs https://raw.githubusercontent.com/Foundra-Labs/lean-directory/d1b6b96622298557f6ee106222729da8e6aa2711/scripts/lean-ci.mjs
+node lean-ci.mjs verify spend-quota-build
+(cd spend-quota-build && sha256sum --check SHA256SUMS)
+```
+
+The receipt records the source commit, the toolchain and dependency pin hashes, and the `lake build` result. Compare its `git.head` with the commit shown in the GitHub run. Certification and LiteSVM results are recorded in separate job steps.
+
 ## Program interface
 
 Pass a writable, 72-byte quota account owned by the program, followed by a distinct signing authority account. Each instruction uses three little-endian `u64` values.
